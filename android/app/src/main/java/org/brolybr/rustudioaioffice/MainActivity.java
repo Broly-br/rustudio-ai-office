@@ -16,7 +16,9 @@ import android.os.Bundle;
 import android.view.Gravity;
 import android.view.View;
 import android.view.WindowInsets;
+import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebChromeClient;
 import android.webkit.DownloadListener;
 import android.webkit.WebSettings;
@@ -40,6 +42,7 @@ public final class MainActivity extends Activity {
 
     private SharedPreferences preferences;
     private WebView webView;
+    private TextView serverNotice;
     private String serverOrigin;
     private DownloadManager.Request pendingDownload;
     private String pendingDownloadName;
@@ -161,13 +164,23 @@ public final class MainActivity extends Activity {
         root.setBackgroundColor(BACKGROUND);
 
         Button changeServer = new Button(this);
-        changeServer.setText("‹  Servidor");
+        changeServer.setText("‹  Endereço do servidor");
         changeServer.setTextColor(TEXT);
         changeServer.setAllCaps(false);
         changeServer.setBackgroundColor(BACKGROUND);
         root.addView(changeServer, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(44)));
         changeServer.setOnClickListener(view -> showConnectionForm(""));
+
+        serverNotice = new TextView(this);
+        serverNotice.setTextColor(Color.rgb(255, 210, 150));
+        serverNotice.setTextSize(13);
+        serverNotice.setPadding(dp(16), dp(10), dp(16), dp(10));
+        serverNotice.setBackgroundColor(PANEL);
+        serverNotice.setVisibility(View.GONE);
+        serverNotice.setOnClickListener(view -> webView.reload());
+        root.addView(serverNotice, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
         webView = new WebView(this);
         WebSettings settings = webView.getSettings();
@@ -181,6 +194,21 @@ public final class MainActivity extends Activity {
         webView.setBackgroundColor(BACKGROUND);
         webView.setWebChromeClient(new WebChromeClient());
         webView.setWebViewClient(new WebViewClient() {
+            @Override
+            public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+                if (request.isForMainFrame()) {
+                    showServerNotice("Não foi possível conectar ao AI Office. Verifique a internet e o endereço do servidor. Toque aqui para tentar novamente.");
+                }
+            }
+
+            @Override
+            public void onReceivedHttpError(WebView view, WebResourceRequest request, WebResourceResponse response) {
+                if (request.isForMainFrame() && response.getStatusCode() >= 500) {
+                    showServerNotice("O servidor AI Office encontrou um erro (HTTP " + response.getStatusCode()
+                            + "). Tente novamente em instantes. Toque aqui para recarregar.");
+                }
+            }
+
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 Uri target = request.getUrl();
@@ -219,6 +247,13 @@ public final class MainActivity extends Activity {
     private boolean sameOrigin(Uri target) {
         return "https".equalsIgnoreCase(target.getScheme())
                 && serverOrigin.equals(target.getScheme() + "://" + target.getAuthority());
+    }
+
+    private void showServerNotice(String message) {
+        if (serverNotice != null) {
+            serverNotice.setText(message);
+            serverNotice.setVisibility(View.VISIBLE);
+        }
     }
 
     @Override

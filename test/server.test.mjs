@@ -43,6 +43,11 @@ test("server protects project APIs and serves the mobile dashboard", async () =>
 
     const unauthorized = await fetch(`${base}/api/state`);
     assert.equal(unauthorized.status, 401);
+    const invalidToken = await fetch(`${base}/api/state`, {
+      headers: { authorization: "Bearer invalid-token" },
+    });
+    assert.equal(invalidToken.status, 401);
+    assert.deepEqual(await invalidToken.json(), { error: "Unauthorized" });
 
     const stateResponse = await fetch(`${base}/api/state`, {
       headers: { authorization: "Bearer test-access-token" },

@@ -83,19 +83,25 @@ function clearNotice() {
 }
 
 async function api(path, options = {}) {
-  const response = await fetch(path, {
-    ...options,
-    headers: {
-      ...(options.body ? { "content-type": "application/json" } : {}),
-      ...(accessToken ? { authorization: `Bearer ${accessToken}` } : {}),
-      ...options.headers,
-    },
-  });
+  let response;
+  try {
+    response = await fetch(path, {
+      ...options,
+      headers: {
+        ...(options.body ? { "content-type": "application/json" } : {}),
+        ...(accessToken ? { authorization: `Bearer ${accessToken}` } : {}),
+        ...options.headers,
+      },
+    });
+  } catch {
+    throw new Error("Não foi possível alcançar o servidor. Verifique a internet e o endereço do AI Office e tente novamente.");
+  }
   const result = await response.json().catch(() => ({}));
   if (response.status === 401) {
     accessToken = "";
     localStorage.removeItem("office.accessToken");
     promptAccess();
+    throw new Error("APP_ACCESS_TOKEN inválido ou expirado. Informe novamente o token configurado no Render.");
   }
   if (!response.ok) throw new Error(result.error ?? `Erro HTTP ${response.status}`);
   return result;
