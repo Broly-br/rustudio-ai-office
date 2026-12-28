@@ -6,5 +6,5 @@ COPY --chown=node:node src ./src
 COPY --chown=node:node public ./public
 RUN mkdir -p /app/data && chown node:node /app/data
 USER node
-EXPOSE 8787
+EXPOSE 10000
 CMD ["node", "src/server.mjs"]

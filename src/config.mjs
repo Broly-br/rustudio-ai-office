@@ -1,7 +1,7 @@
 import { fileURLToPath } from "node:url";
 
 export function loadConfig(env = process.env) {
-  const port = Number(env.PORT ?? 8787);
+  const port = Number(env.PORT || 10000);
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
     throw new Error("PORT must be a valid TCP port");
   }
@@ -50,7 +50,7 @@ export function loadConfig(env = process.env) {
 
   return {
     port,
-    host: env.HOST ?? "127.0.0.1",
+    host: env.HOST || "0.0.0.0",
     accessToken: env.APP_ACCESS_TOKEN ?? "",
     llmApiKey: env.LLM_API_KEY ?? "",
     llmBaseUrl: baseUrl,

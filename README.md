@@ -24,10 +24,13 @@ export PUBLIC_BASE_URL="https://your-office.example"
 export MCP_OAUTH_ENCRYPTION_KEY="$(node -e 'console.log(require("node:crypto").randomBytes(32).toString("hex"))')"
 # Optional; default is https://api.openai.com/v1
 export LLM_BASE_URL="https://api.openai.com/v1"
+# For local development, bind only to localhost on port 8787.
+export HOST=127.0.0.1
+export PORT=8787
 npm start
 ```
 
-Open `http://localhost:8787`. The dashboard asks for `APP_ACCESS_TOKEN`; the LLM key stays on the server. To use from the phone, deploy the coordinator behind HTTPS and keep the access token private.
+Open `http://localhost:8787`. The dashboard asks for `APP_ACCESS_TOKEN`; the LLM key stays on the server. In hosted environments the server defaults to `0.0.0.0` and port `10000`, and honors the platform-provided `PORT`. To use from the phone, deploy the coordinator behind HTTPS and keep the access token private.
 
 ### Deploy the coordinator
 
@@ -37,7 +40,7 @@ Copy `.env.example` to `.env`, replace every placeholder, and generate the two r
 docker compose up --build -d
 ```
 
-The container binds only to `127.0.0.1:8787`; put it behind a TLS reverse proxy and set `PUBLIC_BASE_URL` to that HTTPS origin. The APK refuses non-HTTPS server addresses. No hosting provider or LLM subscription is bundled.
+The app listens on `0.0.0.0` inside the container. Docker Compose publishes it only on `127.0.0.1:8787`; put it behind a TLS reverse proxy and set `PUBLIC_BASE_URL` to that HTTPS origin. On Render, the app uses the platform-provided `PORT`. The APK refuses non-HTTPS server addresses. No hosting provider or LLM subscription is bundled.
 
 ### RusStudio MCP
 
