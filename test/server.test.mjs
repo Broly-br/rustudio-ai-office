@@ -199,6 +199,72 @@ test("server protects project APIs and serves the mobile dashboard", async () =>
   }
 });
 
+test("LLM provider errors reach the API and activity without private prompt fragments", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "rustudio-office-llm-error-"));
+  const config = {
+    host: "127.0.0.1",
+    port: 0,
+    accessToken: "test-access-token",
+    llmApiKey: "test-llm-secret",
+    llmModel: "test-model",
+    llmBaseUrl: "https://provider.test/v1",
+    mcpUrl: null,
+    mcpToken: "",
+    dataFile: join(directory, "state.json"),
+    maxAgentRetries: 1,
+  };
+  const store = new StateStore(config.dataFile);
+  const { server } = await createOfficeServer({ config, store });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const originalFetch = globalThis.fetch;
+  const address = server.address();
+  const base = `http://127.0.0.1:${address.port}`;
+  const promptFragment = "PRIVATE-OBJECTIVE-EXCERPT-4e31";
+  const attachmentFragment = "PRIVATE-ATTACHMENT-EXCERPT-b7a2";
+  globalThis.fetch = async (input, init) => {
+    const requestUrl = typeof input === "string" ? input : input.href ?? input.url;
+    if (requestUrl === "https://provider.test/v1/chat/completions") {
+      return Response.json({
+        error: {
+          code: "unsupported_value",
+          type: "invalid_request_error",
+          param: "response_format",
+          message: `Provider echoed ${promptFragment} and ${attachmentFragment}; key test-llm-secret`,
+        },
+      }, { status: 400 });
+    }
+    return originalFetch(input, init);
+  };
+  try {
+    const response = await fetch(`${base}/api/objectives`, {
+      method: "POST",
+      headers: { authorization: "Bearer test-access-token", "content-type": "application/json" },
+      body: JSON.stringify({
+        objective: `Create a game using ${promptFragment}.`,
+        attachments: [{ name: "Design.txt", content: `Private design notes ${attachmentFragment}.` }],
+      }),
+    });
+    assert.equal(response.status, 400);
+    const result = await response.json();
+    assert.match(result.error, /code=unsupported_value/);
+    assert.match(result.error, /type=invalid_request_error/);
+    assert.match(result.error, /param=response_format/);
+    assert.doesNotMatch(result.error, /PRIVATE-OBJECTIVE-EXCERPT/);
+    assert.doesNotMatch(result.error, /PRIVATE-ATTACHMENT-EXCERPT/);
+    assert.doesNotMatch(result.error, /test-llm-secret/);
+
+    const state = store.snapshot();
+    assert.equal(state.status, "failed");
+    assert.ok(state.events.some((event) => event.message.includes("Planning failed:")));
+    assert.equal(state.events.some((event) =>
+      event.message.includes(promptFragment) || event.message.includes(attachmentFragment)), false);
+  } finally {
+    globalThis.fetch = originalFetch;
+    await new Promise((resolve) => server.close(resolve));
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 test("configured PostgreSQL failures do not fall back to the JSON file", async () => {
   const directory = await mkdtemp(join(tmpdir(), "rustudio-office-postgres-failure-"));
   const dataFile = join(directory, "state.json");

@@ -13,12 +13,39 @@ function providerError(status) {
     return "O provedor de IA limitou a solicitação (HTTP 429). Confira a cota, o faturamento e os limites da sua conta.";
   }
   if (status === 400) {
-    return "O provedor de IA rejeitou a solicitação (HTTP 400). Confira se LLM_MODEL existe e aceita Chat Completions com saída JSON.";
+    return "O provedor de IA rejeitou a solicitação (HTTP 400). Confira LLM_MODEL, Chat Completions e o suporte a saída JSON.";
   }
   if (status >= 500) {
     return `O provedor de IA está temporariamente indisponível (HTTP ${status}). Tente novamente mais tarde.`;
   }
   return `O provedor de IA respondeu com erro HTTP ${status}. Confira LLM_BASE_URL, LLM_MODEL e as configurações da conta.`;
+}
+
+function safeProviderValue(value, apiKey, messages) {
+  if (typeof value !== "string" && typeof value !== "number") return null;
+
+  const safe = String(value).replace(/[\u0000-\u001f\u007f]/g, "").trim();
+  if (!safe || safe.length > 120 || !/^[A-Za-z0-9_.\[\]-]+$/.test(safe)) return null;
+  if (apiKey && safe.includes(apiKey)) return null;
+  if (/Bearer|sk-[A-Za-z0-9_-]{10,}/i.test(safe)) return null;
+  if (messages?.some((message) => typeof message?.content === "string"
+      && message.content.includes(safe))) return null;
+  return safe;
+}
+
+function providerErrorDetails(payload, apiKey, messages) {
+  const error = payload?.error;
+  if (!error || typeof error !== "object") return "";
+
+  const code = safeProviderValue(error.code, apiKey, messages);
+  const type = safeProviderValue(error.type, apiKey, messages);
+  const param = safeProviderValue(error.param, apiKey, messages);
+  const metadata = [
+    code && `code=${code}`,
+    type && `type=${type}`,
+    param && `param=${param}`,
+  ].filter(Boolean);
+  return metadata.length ? ` Metadados seguros da API: [${metadata.join(", ")}]` : "";
 }
 
 export async function completeJson(config, messages) {
@@ -47,7 +74,16 @@ export async function completeJson(config, messages) {
   }
 
   if (!response.ok) {
-    throw new LlmError(providerError(response.status), response.status);
+    let payload;
+    try {
+      payload = await response.json();
+    } catch {
+      payload = null;
+    }
+    throw new LlmError(
+      `${providerError(response.status)}${providerErrorDetails(payload, config.llmApiKey, messages)}`,
+      response.status,
+    );
   }
 
   const payload = await response.json();

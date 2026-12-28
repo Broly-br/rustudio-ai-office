@@ -19,7 +19,65 @@ test("LLM requests use the configured endpoint, model, and bearer key", async ()
     assert.deepEqual(await completeJson(config, [{ role: "user", content: "test" }]), { ok: true });
     assert.equal(request.url, "https://provider.test/v1/chat/completions");
     assert.equal(request.options.headers.authorization, "Bearer test-secret-api-key");
-    assert.equal(JSON.parse(request.options.body).model, "test-model");
+    const body = JSON.parse(request.options.body);
+    assert.equal(body.model, "test-model");
+    assert.deepEqual(body.response_format, { type: "json_object" });
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("LLM provider errors preserve safe metadata without exposing echoed prompt fragments", async () => {
+  const originalFetch = globalThis.fetch;
+  const privatePrompt = "Build a secret base using code excerpt PRIVATE-OBJECTIVE-EXCERPT-92c7.";
+  const echoedFragment = "PRIVATE-OBJECTIVE-EXCERPT-92c7";
+  globalThis.fetch = async () => Response.json({
+    error: {
+      message: `Request rejected; echoed fragment: ${echoedFragment}; key test-secret-api-key`,
+      type: "invalid_request_error",
+      param: "response_format",
+      code: "unsupported_value",
+    },
+  }, { status: 400 });
+  try {
+    await assert.rejects(
+      () => completeJson(config, [{ role: "user", content: privatePrompt }]),
+      (error) => {
+        assert.equal(error.status, 400);
+        assert.match(error.message, /unsupported_value/);
+        assert.match(error.message, /invalid_request_error/);
+        assert.match(error.message, /response_format/);
+        assert.doesNotMatch(error.message, /Request rejected/);
+        assert.doesNotMatch(error.message, /PRIVATE-OBJECTIVE-EXCERPT/);
+        assert.doesNotMatch(error.message, /test-secret-api-key/);
+        return true;
+      },
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("LLM provider error metadata is omitted when it echoes prompt content", async () => {
+  const originalFetch = globalThis.fetch;
+  const privateFragment = "ATTACHMENT-SECRET-9b21";
+  globalThis.fetch = async () => Response.json({
+    error: {
+      code: privateFragment,
+      type: "invalid_request_error",
+      param: privateFragment,
+      message: `Invalid request near ${privateFragment}`,
+    },
+  }, { status: 400 });
+  try {
+    await assert.rejects(
+      () => completeJson(config, [{ role: "user", content: `Use this ${privateFragment} file.` }]),
+      (error) => {
+        assert.match(error.message, /type=invalid_request_error/);
+        assert.doesNotMatch(error.message, /ATTACHMENT-SECRET-9b21/);
+        return true;
+      },
+    );
   } finally {
     globalThis.fetch = originalFetch;
   }
