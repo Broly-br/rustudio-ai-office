@@ -90,7 +90,7 @@ public final class MainActivity extends Activity {
         root.addView(title);
 
         TextView description = new TextView(this);
-        description.setText("Conecte-se ao servidor seguro do RusStudio AI Office. Ele coordena os agentes e mantém as chaves de IA fora do APK.");
+        description.setText("Informe o endereço HTTPS do servidor coordenador do AI Office (por exemplo, https://office.seudominio.com). Não cole aqui o URL MCP do RusStudio; esse URL é informado depois, dentro do painel.");
         description.setTextColor(MUTED);
         description.setTextSize(14);
         description.setPadding(0, dp(12), 0, dp(24));
@@ -128,10 +128,14 @@ public final class MainActivity extends Activity {
         connect.setOnClickListener(view -> {
             String value = urlInput.getText().toString().trim();
             Uri uri = Uri.parse(value);
+            if ("web.rustudio.org".equalsIgnoreCase(uri.getHost())) {
+                error.setText("Esse é o endereço do MCP do RusStudio, não do AI Office. Primeiro hospede o coordenador e informe aqui a URL raiz dele; depois conecte o MCP dentro do painel.");
+                return;
+            }
             if (!"https".equalsIgnoreCase(uri.getScheme()) || uri.getHost() == null
                     || uri.getUserInfo() != null || uri.getQuery() != null || uri.getFragment() != null
                     || (uri.getPath() != null && !uri.getPath().isEmpty() && !"/".equals(uri.getPath()))) {
-                error.setText("Use o endereço HTTPS do servidor, sem usuário, senha ou parâmetros.");
+                error.setText("Use a URL HTTPS raiz do servidor AI Office, sem caminho, usuário, senha ou parâmetros.");
                 return;
             }
             String normalized = value.replaceAll("/+$", "");
