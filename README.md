@@ -7,10 +7,13 @@ Mobile-first companion dashboard and agent coordinator for RusStudio Roblox proj
 - Accepts a game objective and asks a configured OpenAI-compatible model for a task plan.
 - Runs role-focused agents (Luau, map building, UI, gameplay, testing, research) in a bounded queue.
 - Persists tasks, artifacts, approvals, and an activity log to a local JSON file.
+- Accepts up to five small text/code attachments as private project context for the agents.
 - Serves a responsive office dashboard and a live event stream.
 - Can inspect/call a configured RusStudio Streamable HTTP MCP endpoint. Agents receive the authorized tool list, and every proposed MCP action requires explicit approval before execution.
 
 Agents cannot publish, change live Team Create projects, or execute MCP writes without your approval. The RusStudio app must also have its own relevant MCP tool groups enabled. Research currently uses the configured model's knowledge; web search is not enabled.
+
+The objective form accepts up to five text/code files (`.lua`, `.luau`, `.txt`, `.md`, `.json`, `.xml`, `.rbxlx`, `.rbxmx`, `.csv`, `.yaml`, `.yml`, `.toml`), up to 32 KB each and 96 KB total. File contents are stored with the project state and sent to the configured AI provider as context. Clear the project to remove them. Images and binary `.rbxl` files are not supported.
 
 ## Run the coordinator
 

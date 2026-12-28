@@ -33,6 +33,13 @@
       <form id="objective-form">
         <label class="sr-only" for="objective">Descreva seu objetivo de jogo</label>
         <textarea id="objective" maxlength="10000" placeholder="Ex.: Criem um jogo de sobrevivência em mundo aberto com coleta, construção de bases e ciclos de clima." required></textarea>
+        <div class="attachment-picker">
+          <button id="choose-attachments" class="attachment-button" type="button">Anexar arquivos</button>
+          <input id="attachments" type="file" multiple accept=".lua,.luau,.txt,.md,.json,.xml,.rbxlx,.rbxmx,.csv,.yaml,.yml,.toml" hidden>
+          <span class="attachment-help">Até 5 arquivos de texto/código, 32 KB cada (96 KB no total). Serão enviados ao provedor de IA como contexto; imagens e arquivos binários não são aceitos.</span>
+        </div>
+        <div id="attachment-list" class="attachment-list" aria-live="polite"></div>
+        <div id="project-attachments" class="project-attachments" hidden></div>
         <div class="form-footer"><span>O gerente vai dividir o objetivo em tarefas para cada especialidade.</span><button id="submit-objective" type="submit">Iniciar planejamento <b>↗</b></button></div>
       </form>
       <div id="notice" class="notice" role="status" hidden></div>

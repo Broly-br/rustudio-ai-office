@@ -39,6 +39,10 @@ const elements = {
   accessToken: document.querySelector("#access-token"),
   objectiveForm: document.querySelector("#objective-form"),
   objective: document.querySelector("#objective"),
+  attachments: document.querySelector("#attachments"),
+  chooseAttachments: document.querySelector("#choose-attachments"),
+  attachmentList: document.querySelector("#attachment-list"),
+  projectAttachments: document.querySelector("#project-attachments"),
   submit: document.querySelector("#submit-objective"),
   notice: document.querySelector("#notice"),
   connection: document.querySelector("#connection"),
@@ -61,6 +65,14 @@ const elements = {
 let accessToken = localStorage.getItem("office.accessToken") ?? "";
 let eventStream;
 let refreshTimer;
+let selectedAttachments = [];
+
+const allowedAttachmentExtensions = new Set([
+  "lua", "luau", "txt", "md", "json", "xml", "rbxlx", "rbxmx", "csv", "yaml", "yml", "toml",
+]);
+const maxAttachmentCount = 5;
+const maxAttachmentBytes = 32 * 1024;
+const maxTotalAttachmentBytes = 96 * 1024;
 
 function escapeHtml(value) {
   return String(value ?? "").replace(/[&<>"']/g, (character) => ({
@@ -80,6 +92,25 @@ function showNotice(message) {
 function clearNotice() {
   elements.notice.textContent = "";
   elements.notice.hidden = true;
+}
+
+function renderAttachmentList(attachments, container, removable) {
+  container.replaceChildren();
+  for (const [index, attachment] of attachments.entries()) {
+    const chip = document.createElement("span");
+    chip.className = "attachment-chip";
+    chip.append(document.createTextNode(attachment.name));
+    if (removable) {
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.dataset.removeAttachment = String(index);
+      remove.setAttribute("aria-label", `Remover ${attachment.name}`);
+      remove.textContent = "×";
+      chip.append(remove);
+    }
+    container.append(chip);
+  }
+  container.hidden = attachments.length === 0;
 }
 
 async function api(path, options = {}) {
@@ -231,6 +262,8 @@ async function refresh() {
   if (mcp.endpoint && mcp.mode === "oauth") elements.mcpEndpoint.value = mcp.endpoint;
   if (mcp.connected) elements.mcpNotice.hidden = true;
   if (state.objective) elements.objective.value = state.objective;
+  const projectAttachments = (state.attachments ?? []).map(({ name }) => ({ name }));
+  renderAttachmentList(projectAttachments, elements.projectAttachments, false);
 }
 
 async function connectEvents() {
@@ -269,9 +302,18 @@ elements.objectiveForm.addEventListener("submit", async (event) => {
   elements.submit.textContent = "Planejando...";
   clearNotice();
   try {
-    const state = await api("/api/objectives", { method: "POST", body: JSON.stringify({ objective }) });
+    const state = await api("/api/objectives", {
+      method: "POST",
+      body: JSON.stringify({
+        objective,
+        attachments: selectedAttachments.map(({ name, content }) => ({ name, content })),
+      }),
+    });
     displayStatus(state.status);
     renderTasks(state.tasks ?? []);
+    selectedAttachments = [];
+    renderAttachmentList(selectedAttachments, elements.attachmentList, true);
+    elements.attachments.value = "";
     await refresh();
   } catch (error) {
     showNotice(error.message);
@@ -279,6 +321,49 @@ elements.objectiveForm.addEventListener("submit", async (event) => {
     elements.submit.disabled = false;
     elements.submit.innerHTML = 'Iniciar planejamento <b>↗</b>';
   }
+});
+
+elements.chooseAttachments.addEventListener("click", () => elements.attachments.click());
+
+elements.attachments.addEventListener("change", async () => {
+  const files = Array.from(elements.attachments.files ?? []);
+  elements.attachments.value = "";
+  const next = [...selectedAttachments];
+  let totalBytes = next.reduce((total, file) => total + file.size, 0);
+
+  try {
+    for (const file of files) {
+      const extension = file.name.split(".").pop()?.toLowerCase();
+      if (!allowedAttachmentExtensions.has(extension)) {
+        throw new Error(`O tipo de ${file.name} não é permitido. Escolha um arquivo de texto ou código compatível.`);
+      }
+      if (file.size > maxAttachmentBytes) {
+        throw new Error(`${file.name} excede o limite de 32 KB por arquivo.`);
+      }
+      if (next.length >= maxAttachmentCount) {
+        throw new Error(`Você pode anexar no máximo ${maxAttachmentCount} arquivos.`);
+      }
+      totalBytes += file.size;
+      if (totalBytes > maxTotalAttachmentBytes) {
+        throw new Error("O tamanho combinado dos arquivos não pode exceder 96 KB.");
+      }
+      const content = await file.text();
+      if (content.includes("\u0000")) throw new Error(`${file.name} não parece ser um arquivo de texto.`);
+      next.push({ name: file.name, size: file.size, content });
+    }
+    selectedAttachments = next;
+    renderAttachmentList(selectedAttachments, elements.attachmentList, true);
+    clearNotice();
+  } catch (error) {
+    showNotice(error.message);
+  }
+});
+
+elements.attachmentList.addEventListener("click", (event) => {
+  const button = event.target.closest("button[data-remove-attachment]");
+  if (!button) return;
+  selectedAttachments.splice(Number(button.dataset.removeAttachment), 1);
+  renderAttachmentList(selectedAttachments, elements.attachmentList, true);
 });
 
 elements.approvals.addEventListener("click", async (event) => {

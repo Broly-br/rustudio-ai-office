@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.app.DownloadManager;
+import android.content.ActivityNotFoundException;
 import android.Manifest;
 import android.content.pm.PackageManager;
 import android.os.Environment;
@@ -24,6 +25,7 @@ import android.webkit.DownloadListener;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.webkit.ValueCallback;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
@@ -32,6 +34,7 @@ import android.widget.Toast;
 
 public final class MainActivity extends Activity {
     private static final int STORAGE_PERMISSION_REQUEST = 41;
+    private static final int FILE_CHOOSER_REQUEST = 42;
     private static final String PREFERENCES = "office";
     private static final String SERVER_URL = "server_url";
     private static final int BACKGROUND = Color.rgb(12, 17, 29);
@@ -43,6 +46,7 @@ public final class MainActivity extends Activity {
     private SharedPreferences preferences;
     private WebView webView;
     private TextView serverNotice;
+    private ValueCallback<Uri[]> filePathCallback;
     private String serverOrigin;
     private DownloadManager.Request pendingDownload;
     private String pendingDownloadName;
@@ -63,6 +67,10 @@ public final class MainActivity extends Activity {
 
     private void showConnectionForm(String message) {
         if (webView != null) {
+            if (filePathCallback != null) {
+                filePathCallback.onReceiveValue(null);
+                filePathCallback = null;
+            }
             webView.stopLoading();
             webView.destroy();
             webView = null;
@@ -192,7 +200,22 @@ public final class MainActivity extends Activity {
         settings.setSupportMultipleWindows(false);
         settings.setSafeBrowsingEnabled(true);
         webView.setBackgroundColor(BACKGROUND);
-        webView.setWebChromeClient(new WebChromeClient());
+        webView.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) {
+                if (filePathCallback != null) filePathCallback.onReceiveValue(null);
+                filePathCallback = callback;
+                try {
+                    startActivityForResult(params.createIntent(), FILE_CHOOSER_REQUEST);
+                    return true;
+                } catch (ActivityNotFoundException error) {
+                    filePathCallback = null;
+                    callback.onReceiveValue(null);
+                    showServerNotice("Não foi possível abrir o seletor de arquivos neste dispositivo.");
+                    return false;
+                }
+            }
+        });
         webView.setWebViewClient(new WebViewClient() {
             @Override
             public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
@@ -268,7 +291,24 @@ public final class MainActivity extends Activity {
     }
 
     @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (requestCode == FILE_CHOOSER_REQUEST) {
+            if (filePathCallback != null) {
+                filePathCallback.onReceiveValue(
+                        resultCode == RESULT_OK ? WebChromeClient.FileChooserParams.parseResult(resultCode, data) : null);
+                filePathCallback = null;
+            }
+            return;
+        }
+        super.onActivityResult(requestCode, resultCode, data);
+    }
+
+    @Override
     protected void onDestroy() {
+        if (filePathCallback != null) {
+            filePathCallback.onReceiveValue(null);
+            filePathCallback = null;
+        }
         if (webView != null) {
             webView.stopLoading();
             webView.destroy();

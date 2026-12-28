@@ -18,6 +18,7 @@ function initialState() {
     status: "idle",
     currentAgent: null,
     tasks: [],
+    attachments: [],
     approvals: [],
     events: [],
     mcpOAuth: null,

@@ -17,7 +17,13 @@ const publicFiles = new Map([
 const tickets = new Map();
 const artifactTickets = new Map();
 const eventClients = new Set();
-const MAX_BODY_BYTES = 64 * 1024;
+const MAX_BODY_BYTES = 256 * 1024;
+const MAX_ATTACHMENTS = 5;
+const MAX_ATTACHMENT_BYTES = 32 * 1024;
+const MAX_TOTAL_ATTACHMENT_BYTES = 96 * 1024;
+const ALLOWED_ATTACHMENT_EXTENSIONS = new Set([
+  "lua", "luau", "txt", "md", "json", "xml", "rbxlx", "rbxmx", "csv", "yaml", "yml", "toml",
+]);
 
 function json(response, status, value) {
   response.writeHead(status, {
@@ -48,6 +54,39 @@ function tokenMatches(supplied, expected) {
   const a = Buffer.from(supplied);
   const b = Buffer.from(expected);
   return a.length === b.length && timingSafeEqual(a, b);
+}
+
+function validateAttachments(attachments) {
+  if (attachments === undefined) return [];
+  if (!Array.isArray(attachments) || attachments.length > MAX_ATTACHMENTS) {
+    throw Object.assign(new Error(`Envie no máximo ${MAX_ATTACHMENTS} arquivos por projeto.`), { status: 400 });
+  }
+
+  let totalBytes = 0;
+  return attachments.map((attachment) => {
+    if (!attachment || typeof attachment.name !== "string" || typeof attachment.content !== "string") {
+      throw Object.assign(new Error("Cada arquivo deve conter nome e conteúdo de texto."), { status: 400 });
+    }
+
+    const name = attachment.name.split(/[\\/]/).pop().replace(/[\u0000-\u001f\u007f]/g, "").trim();
+    const extension = name.split(".").pop()?.toLowerCase();
+    if (!name || name.length > 120 || !ALLOWED_ATTACHMENT_EXTENSIONS.has(extension)) {
+      throw Object.assign(new Error("Tipo de arquivo não permitido. Envie código ou documentos de texto compatíveis."), { status: 400 });
+    }
+    if (attachment.content.includes("\u0000")) {
+      throw Object.assign(new Error(`O arquivo ${name} não parece ser texto.`), { status: 400 });
+    }
+
+    const bytes = Buffer.byteLength(attachment.content, "utf8");
+    if (bytes > MAX_ATTACHMENT_BYTES) {
+      throw Object.assign(new Error(`O arquivo ${name} excede o limite de 32 KB.`), { status: 413 });
+    }
+    totalBytes += bytes;
+    if (totalBytes > MAX_TOTAL_ATTACHMENT_BYTES) {
+      throw Object.assign(new Error("O tamanho combinado dos arquivos excede 96 KB."), { status: 413 });
+    }
+    return { name, content: attachment.content };
+  });
 }
 
 export async function createOfficeServer(options = {}) {
@@ -227,7 +266,8 @@ export async function createOfficeServer(options = {}) {
           if (typeof body.objective !== "string" || body.objective.trim().length < 8 || body.objective.length > 10_000) {
             return json(response, 400, { error: "Informe um objetivo entre 8 e 10000 caracteres." });
           }
-          const state = await orchestrator.createObjective(body.objective.trim());
+          const attachments = validateAttachments(body.attachments);
+          const state = await orchestrator.createObjective(body.objective.trim(), attachments);
           return json(response, 202, state);
         }
         if (request.method === "POST" && url.pathname === "/api/reset") {

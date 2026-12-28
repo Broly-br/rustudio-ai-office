@@ -80,6 +80,65 @@ test("server protects project APIs and serves the mobile dashboard", async () =>
     });
     assert.equal(objectiveResponse.status, 503);
     assert.match((await objectiveResponse.json()).error, /LLM_API_KEY/);
+
+    const invalidAttachmentResponse = await fetch(`${base}/api/objectives`, {
+      method: "POST",
+      headers: { authorization: "Bearer test-access-token", "content-type": "application/json" },
+      body: JSON.stringify({
+        objective: "Review these project files.",
+        attachments: [{ name: "malware.exe", content: "not executable here" }],
+      }),
+    });
+    assert.equal(invalidAttachmentResponse.status, 400);
+    assert.match((await invalidAttachmentResponse.json()).error, /Tipo de arquivo não permitido/);
+
+    const oversizedAttachmentResponse = await fetch(`${base}/api/objectives`, {
+      method: "POST",
+      headers: { authorization: "Bearer test-access-token", "content-type": "application/json" },
+      body: JSON.stringify({
+        objective: "Review this oversized file.",
+        attachments: [{ name: "Main.luau", content: "a".repeat(32 * 1024 + 1) }],
+      }),
+    });
+    assert.equal(oversizedAttachmentResponse.status, 413);
+    assert.match((await oversizedAttachmentResponse.json()).error, /32 KB/);
+
+    const oversizedTotalResponse = await fetch(`${base}/api/objectives`, {
+      method: "POST",
+      headers: { authorization: "Bearer test-access-token", "content-type": "application/json" },
+      body: JSON.stringify({
+        objective: "Review these large files.",
+        attachments: Array.from({ length: 4 }, (_, index) => ({
+          name: `file${index}.txt`,
+          content: "a".repeat(25 * 1024),
+        })),
+      }),
+    });
+    assert.equal(oversizedTotalResponse.status, 413);
+    assert.match((await oversizedTotalResponse.json()).error, /96 KB/);
+
+    const tooManyAttachmentsResponse = await fetch(`${base}/api/objectives`, {
+      method: "POST",
+      headers: { authorization: "Bearer test-access-token", "content-type": "application/json" },
+      body: JSON.stringify({
+        objective: "Review these files.",
+        attachments: Array.from({ length: 6 }, (_, index) => ({ name: `file${index}.txt`, content: "text" })),
+      }),
+    });
+    assert.equal(tooManyAttachmentsResponse.status, 400);
+    assert.match((await tooManyAttachmentsResponse.json()).error, /no máximo 5 arquivos/);
+
+    const attachmentResponse = await fetch(`${base}/api/objectives`, {
+      method: "POST",
+      headers: { authorization: "Bearer test-access-token", "content-type": "application/json" },
+      body: JSON.stringify({
+        objective: "Review this Luau module.",
+        attachments: [{ name: "../Main.luau", content: "return {}" }],
+      }),
+    });
+    assert.equal(attachmentResponse.status, 503);
+    assert.equal(store.snapshot().attachments[0].name, "Main.luau");
+    assert.equal(store.snapshot().attachments[0].content, "return {}");
   } finally {
     await new Promise((resolve) => server.close(resolve));
     await rm(directory, { recursive: true, force: true });
