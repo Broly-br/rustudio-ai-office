@@ -8,12 +8,15 @@ Mobile-first companion dashboard and agent coordinator for RusStudio Roblox proj
 - Runs role-focused agents (Luau, map building, UI, gameplay, testing, research) in a bounded queue.
 - Persists tasks, artifacts, approvals, and an activity log to a local JSON file.
 - Accepts up to five small text/code attachments as private project context for the agents.
+- Keeps reviewed agent outputs in a versioned project workspace, where later agents can read and revise existing files.
 - Serves a responsive office dashboard and a live event stream.
 - Can inspect/call a configured RusStudio Streamable HTTP MCP endpoint. Agents receive the authorized tool list, and every proposed MCP action requires explicit approval before execution.
 
 Agents cannot publish, change live Team Create projects, or execute MCP writes without your approval. The RusStudio app must also have its own relevant MCP tool groups enabled. Research currently uses the configured model's knowledge; web search is not enabled.
 
 The objective form accepts up to five text/code files (`.lua`, `.luau`, `.txt`, `.md`, `.json`, `.xml`, `.rbxlx`, `.rbxmx`, `.csv`, `.yaml`, `.yml`, `.toml`), up to 32 KB each and 96 KB total. File contents are stored with the project state and sent to the configured AI provider as context. Clear the project to remove them. Images and binary `.rbxl` files are not supported.
+
+Reviewed agent outputs become workspace files. The workspace holds at most 50 files and 100 prior revisions; files can be previewed and downloaded from the dashboard. They are stored by the coordinator, not directly in RusStudio, and are not applied to a live game automatically. The coordinator currently has one active project: starting a new objective replaces the previous project's tasks, files, attachments, and history.
 
 ## Run the coordinator
 
@@ -43,7 +46,7 @@ Copy `.env.example` to `.env`, replace every placeholder, and generate the two r
 docker compose up --build -d
 ```
 
-The app listens on `0.0.0.0` inside the container. Docker Compose publishes it only on `127.0.0.1:8787`; put it behind a TLS reverse proxy and set `PUBLIC_BASE_URL` to that HTTPS origin. On Render, the app uses the platform-provided `PORT`. The APK refuses non-HTTPS server addresses. No hosting provider or LLM subscription is bundled.
+The app listens on `0.0.0.0` inside the container. Docker Compose publishes it only on `127.0.0.1:8787`; put it behind a TLS reverse proxy and set `PUBLIC_BASE_URL` to that HTTPS origin. On Render, the app uses the platform-provided `PORT`. Attach a persistent disk at `/app/data` on Render so the JSON state, attachments, and workspace survive instance replacement. The APK refuses non-HTTPS server addresses. No hosting provider or LLM subscription is bundled.
 
 ### RusStudio MCP
 
@@ -56,4 +59,4 @@ npm test
 npm start
 ```
 
-The Android wrapper source and Docker deployment skeleton are included. A debug APK can be built with the GitHub Actions workflow. See [docs/ROADMAP.md](docs/ROADMAP.md) for remaining production work and limitations.
+The Android wrapper source and Docker deployment skeleton are included. GitHub Actions builds a debug APK named `rustudio-ai-office-v<version>.apk` using the version in `android/app/build.gradle`; the current package is `rustudio-ai-office-v0.3.0.apk`. See [docs/ROADMAP.md](docs/ROADMAP.md) for remaining production work and limitations.

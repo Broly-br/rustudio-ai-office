@@ -19,6 +19,8 @@ function initialState() {
     currentAgent: null,
     tasks: [],
     attachments: [],
+    workspaceFiles: [],
+    workspaceHistory: [],
     approvals: [],
     events: [],
     mcpOAuth: null,
@@ -41,6 +43,9 @@ export class StateStore {
   async load() {
     try {
       this.#state = JSON.parse(await readFile(this.#file, "utf8"));
+      this.#state.attachments ??= [];
+      this.#state.workspaceFiles ??= [];
+      this.#state.workspaceHistory ??= [];
     } catch (error) {
       if (error.code !== "ENOENT") throw error;
       await this.#persist();

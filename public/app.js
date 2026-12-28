@@ -50,6 +50,8 @@ const elements = {
   agents: document.querySelector("#agents"),
   tasks: document.querySelector("#tasks"),
   finalReview: document.querySelector("#final-review"),
+  workspaceCount: document.querySelector("#workspace-count"),
+  workspaceFiles: document.querySelector("#workspace-files"),
   approvals: document.querySelector("#approvals"),
   approvalsSection: document.querySelector("#approvals-section"),
   activity: document.querySelector("#activity"),
@@ -65,6 +67,7 @@ const elements = {
 let accessToken = localStorage.getItem("office.accessToken") ?? "";
 let eventStream;
 let refreshTimer;
+let workspaceSignature;
 let selectedAttachments = [];
 
 const allowedAttachmentExtensions = new Set([
@@ -196,6 +199,27 @@ function renderTasks(tasks) {
   }).join("");
 }
 
+function renderWorkspace(files) {
+  const signature = JSON.stringify(files);
+  if (signature === workspaceSignature) return;
+  workspaceSignature = signature;
+  elements.workspaceCount.textContent = `${files.length} arquivo${files.length === 1 ? "" : "s"}`;
+  if (!files.length) {
+    elements.workspaceFiles.className = "workspace-files empty-state";
+    elements.workspaceFiles.textContent = "Os arquivos aprovados pelo revisor aparecerão aqui.";
+    return;
+  }
+  elements.workspaceFiles.className = "workspace-files";
+  elements.workspaceFiles.innerHTML = files.map((file) => {
+    return `<article class="workspace-card">
+      <div class="workspace-card-head"><div><div class="workspace-path">${escapeHtml(file.path)}</div><div class="workspace-meta">v${Number(file.version) || 1} · ${escapeHtml(roleNames[file.role] ?? file.role)} · ${escapeHtml(file.taskTitle)}</div></div></div>
+      <details data-workspace-kind="file" data-workspace-path="${escapeHtml(file.path)}"><summary>Visualizar arquivo</summary><pre class="workspace-preview">Toque para carregar o conteúdo.</pre></details>
+      ${file.historyCount ? `<details data-workspace-kind="history" data-workspace-path="${escapeHtml(file.path)}"><summary>Histórico (${file.historyCount} ${file.historyCount === 1 ? "versão anterior" : "versões anteriores"})</summary><div class="workspace-history-content"></div></details>` : ""}
+      <button type="button" data-download-workspace="${escapeHtml(file.path)}">Baixar arquivo</button>
+    </article>`;
+  }).join("");
+}
+
 function renderFinalReview(review) {
   elements.finalReview.hidden = !review;
   if (!review) return;
@@ -237,7 +261,7 @@ function renderActivity(events) {
 }
 
 async function refresh() {
-  const [state, agents, mcp] = await Promise.all([
+  const [state, agents, mcp, workspace] = await Promise.all([
     api("/api/state"),
     api("/api/agents"),
     api("/api/mcp/status").catch((error) => {
@@ -245,12 +269,14 @@ async function refresh() {
       elements.mcpNotice.hidden = false;
       return { connected: false, mode: "disconnected", endpoint: null };
     }),
+    api("/api/workspace"),
   ]);
   setConnected(true);
   displayStatus(state.status);
   renderAgents(agents);
   renderTasks(state.tasks ?? []);
   renderFinalReview(state.finalReview);
+  renderWorkspace(workspace.files ?? []);
   renderApprovals(state.approvals ?? []);
   renderActivity(state.events ?? []);
   elements.mcpStatus.textContent = mcp.connected
@@ -402,6 +428,64 @@ elements.tasks.addEventListener("click", async (event) => {
     button.disabled = false;
   }
 });
+
+elements.workspaceFiles.addEventListener("click", async (event) => {
+  const button = event.target.closest("button[data-download-workspace]");
+  if (!button) return;
+  button.disabled = true;
+  try {
+    const result = await api("/api/workspace/download-ticket", {
+      method: "POST",
+      body: JSON.stringify({ path: button.dataset.downloadWorkspace }),
+    });
+    const anchor = document.createElement("a");
+    anchor.href = `/api/artifacts/download?ticket=${encodeURIComponent(result.ticket)}`;
+    anchor.click();
+  } catch (error) {
+    showNotice(error.message);
+  } finally {
+    button.disabled = false;
+  }
+});
+
+elements.workspaceFiles.addEventListener("toggle", (event) => {
+  const details = event.target;
+  if (details.tagName === "DETAILS" && details.dataset.workspaceKind) {
+    loadWorkspaceDetails(details);
+  }
+}, true);
+
+async function loadWorkspaceDetails(details) {
+  if (!details.open || details.dataset.loaded === "true" || details.dataset.loading === "true") return;
+  details.dataset.loading = "true";
+  const path = details.dataset.workspacePath;
+  try {
+    if (details.dataset.workspaceKind === "file") {
+      const { file } = await api(`/api/workspace/file?path=${encodeURIComponent(path)}`);
+      details.querySelector("pre").textContent = file.content;
+    } else {
+      const { history } = await api(`/api/workspace/history?path=${encodeURIComponent(path)}`);
+      const content = details.querySelector(".workspace-history-content");
+      content.replaceChildren();
+      for (const revision of [...history].reverse()) {
+        const section = document.createElement("section");
+        const label = document.createElement("div");
+        label.className = "workspace-meta";
+        label.textContent = `v${Number(revision.version) || 1} · ${revision.taskTitle}`;
+        const preview = document.createElement("pre");
+        preview.className = "workspace-preview";
+        preview.textContent = revision.content;
+        section.append(label, preview);
+        content.append(section);
+      }
+    }
+    details.dataset.loaded = "true";
+  } catch (error) {
+    showNotice(error.message);
+  } finally {
+    delete details.dataset.loading;
+  }
+}
 
 elements.clearProject.addEventListener("click", async () => {
   if (!window.confirm("Limpar as tarefas e o histórico deste projeto?")) return;

@@ -70,7 +70,7 @@ export class RustudioMcpClient {
       await this.#rpc("initialize", {
         protocolVersion: "2025-06-18",
         capabilities: {},
-        clientInfo: { name: "rustudio-ai-office", version: "0.1.0" },
+        clientInfo: { name: "rustudio-ai-office", version: "0.3.0" },
       });
       await this.#rpc("notifications/initialized");
     }

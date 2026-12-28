@@ -26,6 +26,7 @@ test("MCP client initializes, discovers tools, and calls only a listed tool", as
     const result = await client.callTool("read_place", { path: "Workspace" });
     assert.equal(result.content[0].text, "ok");
     assert.equal(requests.length, 4);
+    assert.equal(requests[0].body.params.clientInfo.version, "0.3.0");
     assert.equal(requests[1].body.id, undefined);
     assert.equal(requests[2].headers["mcp-session-id"], "session-1");
     await assert.rejects(() => client.callTool("delete_everything", {}), /não está disponível/);

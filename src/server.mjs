@@ -206,7 +206,51 @@ export async function createOfficeServer(options = {}) {
         }
 
         if (request.method === "GET" && url.pathname === "/api/state") {
-          return json(response, 200, store.snapshot());
+          const state = store.snapshot();
+          delete state.workspaceFiles;
+          delete state.workspaceHistory;
+          state.attachments = (state.attachments ?? []).map(({ name }) => ({ name }));
+          state.tasks = state.tasks.map((task) => ({
+            ...task,
+            result: task.result
+              ? { ...task.result, artifacts: (task.result.artifacts ?? []).map(({ name }) => ({ name })) }
+              : task.result,
+          }));
+          return json(response, 200, state);
+        }
+        if (request.method === "GET" && url.pathname === "/api/workspace") {
+          const state = store.snapshot();
+          return json(response, 200, {
+            files: (state.workspaceFiles ?? []).map(({ content, ...file }) => ({
+              ...file,
+              historyCount: (state.workspaceHistory ?? []).filter((entry) => entry.path === file.path).length,
+            })),
+          });
+        }
+        if (request.method === "GET" && url.pathname === "/api/workspace/file") {
+          const path = url.searchParams.get("path");
+          const file = (store.snapshot().workspaceFiles ?? []).find((candidate) => candidate.path === path);
+          if (!file) return json(response, 404, { error: "Arquivo do workspace não encontrado." });
+          return json(response, 200, { file });
+        }
+        if (request.method === "GET" && url.pathname === "/api/workspace/history") {
+          const path = url.searchParams.get("path");
+          if (!path) return json(response, 400, { error: "Informe o caminho do arquivo." });
+          const history = (store.snapshot().workspaceHistory ?? []).filter((entry) => entry.path === path);
+          return json(response, 200, { history });
+        }
+        if (request.method === "POST" && url.pathname === "/api/workspace/download-ticket") {
+          const body = await readJson(request);
+          if (typeof body.path !== "string") return json(response, 400, { error: "Informe o caminho do arquivo." });
+          const file = (store.snapshot().workspaceFiles ?? []).find((candidate) => candidate.path === body.path);
+          if (!file) return json(response, 404, { error: "Arquivo do workspace não encontrado." });
+          const now = Date.now();
+          for (const [value, record] of artifactTickets) if (record.expiresAt < now) artifactTickets.delete(value);
+          if (artifactTickets.size >= 1000) return json(response, 429, { error: "Too many open artifact downloads." });
+          const filename = file.path.split("/").pop().replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 100) || "workspace-file.txt";
+          const ticket = randomBytes(24).toString("base64url");
+          artifactTickets.set(ticket, { filename, content: file.content, expiresAt: now + 60_000 });
+          return json(response, 201, { ticket });
         }
         const artifactTicketMatch = url.pathname.match(/^\/api\/artifacts\/([a-z0-9-]{1,48})\/([0-9]{1,2})\/download-ticket$/);
         if (request.method === "POST" && artifactTicketMatch) {

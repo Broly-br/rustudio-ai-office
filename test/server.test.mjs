@@ -27,11 +27,30 @@ test("server protects project APIs and serves the mobile dashboard", async () =>
   const base = `http://127.0.0.1:${address.port}`;
   try {
     await store.update((state) => {
+      state.workspaceFiles = [{
+        path: "src/Main.luau",
+        content: "return {}",
+        version: 2,
+        updatedAt: new Date().toISOString(),
+        taskId: "luau-output",
+        taskTitle: "Create main module",
+        role: "luau",
+      }];
+      state.workspaceHistory = [{
+        path: "src/Main.luau",
+        content: "return {Old = true}",
+        version: 1,
+        updatedAt: new Date().toISOString(),
+        taskId: "luau-output",
+        taskTitle: "Initial main module",
+        role: "luau",
+      }];
       state.tasks = [{
         id: "luau-output",
         status: "done",
         result: { artifacts: [{ name: "../module.lua", content: "return {}" }] },
       }];
+      state.attachments = [{ name: "GameConfig.luau", content: "return {Secret = true}" }];
     });
     const health = await fetch(`${base}/api/health`).then((response) => response.json());
     assert.equal(health.status, "ok");
@@ -53,7 +72,41 @@ test("server protects project APIs and serves the mobile dashboard", async () =>
       headers: { authorization: "Bearer test-access-token" },
     });
     assert.equal(stateResponse.status, 200);
-    assert.equal((await stateResponse.json()).status, "idle");
+    const publicState = await stateResponse.json();
+    assert.equal(publicState.status, "idle");
+    assert.deepEqual(publicState.attachments, [{ name: "GameConfig.luau" }]);
+    assert.equal(publicState.tasks[0].result.artifacts[0].content, undefined);
+
+    const workspaceResponse = await fetch(`${base}/api/workspace`, {
+      headers: { authorization: "Bearer test-access-token" },
+    });
+    assert.equal(workspaceResponse.status, 200);
+    const workspace = await workspaceResponse.json();
+    assert.equal(workspace.files[0].path, "src/Main.luau");
+    assert.equal(workspace.files[0].historyCount, 1);
+    assert.equal(workspace.files[0].content, undefined);
+    assert.equal((await fetch(`${base}/api/workspace`)).status, 401);
+
+    const workspaceFileResponse = await fetch(`${base}/api/workspace/file?path=src%2FMain.luau`, {
+      headers: { authorization: "Bearer test-access-token" },
+    });
+    assert.equal((await workspaceFileResponse.json()).file.content, "return {}");
+    const workspaceHistoryResponse = await fetch(`${base}/api/workspace/history?path=src%2FMain.luau`, {
+      headers: { authorization: "Bearer test-access-token" },
+    });
+    assert.equal((await workspaceHistoryResponse.json()).history[0].version, 1);
+
+    const workspaceTicketResponse = await fetch(`${base}/api/workspace/download-ticket`, {
+      method: "POST",
+      headers: { authorization: "Bearer test-access-token", "content-type": "application/json" },
+      body: JSON.stringify({ path: "src/Main.luau" }),
+    });
+    assert.equal(workspaceTicketResponse.status, 201);
+    const { ticket: workspaceTicket } = await workspaceTicketResponse.json();
+    const workspaceDownload = await fetch(`${base}/api/artifacts/download?ticket=${encodeURIComponent(workspaceTicket)}`);
+    assert.equal(workspaceDownload.status, 200);
+    assert.equal(workspaceDownload.headers.get("content-disposition"), 'attachment; filename="Main.luau"');
+    assert.equal(await workspaceDownload.text(), "return {}");
 
     const ticketResponse = await fetch(`${base}/api/artifacts/luau-output/0/download-ticket`, {
       method: "POST",
