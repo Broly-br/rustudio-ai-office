@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createOfficeServer } from "../src/server.mjs";
@@ -52,6 +52,7 @@ test("server protects project APIs and serves the mobile dashboard", async () =>
       }];
       state.attachments = [{ name: "GameConfig.luau", content: "return {Secret = true}" }];
     });
+
     const health = await fetch(`${base}/api/health`).then((response) => response.json());
     assert.equal(health.status, "ok");
     assert.equal(health.llmConfigured, false);
@@ -194,6 +195,33 @@ test("server protects project APIs and serves the mobile dashboard", async () =>
     assert.equal(store.snapshot().attachments[0].content, "return {}");
   } finally {
     await new Promise((resolve) => server.close(resolve));
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("configured PostgreSQL failures do not fall back to the JSON file", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "rustudio-office-postgres-failure-"));
+  const dataFile = join(directory, "state.json");
+  const config = {
+    host: "127.0.0.1",
+    port: 0,
+    accessToken: "test-access-token",
+    llmApiKey: "",
+    llmModel: "",
+    llmBaseUrl: "https://provider.test/v1",
+    mcpUrl: null,
+    mcpToken: "",
+    dataFile,
+    databaseUrl: "postgresql://127.0.0.1:1/unavailable",
+    maxAgentRetries: 1,
+  };
+  try {
+    await assert.rejects(
+      () => createOfficeServer({ config }),
+      (error) => error.code === "STATE_STORE_UNAVAILABLE" && error.status === 503,
+    );
+    await assert.rejects(readFile(dataFile), { code: "ENOENT" });
+  } finally {
     await rm(directory, { recursive: true, force: true });
   }
 });

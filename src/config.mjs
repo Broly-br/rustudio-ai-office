@@ -48,6 +48,19 @@ export function loadConfig(env = process.env) {
     throw new Error("MCP_OAUTH_ENCRYPTION_KEY must be 32 bytes encoded as 64 hexadecimal characters");
   }
 
+  const databaseUrl = env.DATABASE_URL?.trim() || null;
+  if (databaseUrl) {
+    let parsedDatabaseUrl;
+    try {
+      parsedDatabaseUrl = new URL(databaseUrl);
+    } catch {
+      throw new Error("DATABASE_URL must be a PostgreSQL connection URL");
+    }
+    if (!["postgres:", "postgresql:"].includes(parsedDatabaseUrl.protocol)) {
+      throw new Error("DATABASE_URL must use the postgres or postgresql scheme");
+    }
+  }
+
   return {
     port,
     host: env.HOST || "0.0.0.0",
@@ -59,6 +72,7 @@ export function loadConfig(env = process.env) {
     mcpToken: env.RUSTUDIO_MCP_TOKEN ?? "",
     publicBaseUrl,
     oauthEncryptionKey,
+    databaseUrl,
     dataFile: env.DATA_FILE ?? fileURLToPath(new URL("../data/state.json", import.meta.url)),
     maxAgentRetries: 1,
   };

@@ -5,6 +5,7 @@ import { resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { loadConfig } from "./config.mjs";
 import { StateStore, agentRoles } from "./store.mjs";
+import { PostgresStateStore } from "./postgres-store.mjs";
 import { AgentOrchestrator } from "./agent-orchestrator.mjs";
 import { RustudioMcpClient } from "./rustudio-mcp.mjs";
 import { RustudioOAuth } from "./rustudio-oauth.mjs";
@@ -91,10 +92,10 @@ function validateAttachments(attachments) {
 
 export async function createOfficeServer(options = {}) {
   const config = options.config ?? loadConfig();
-  const store = options.store ?? new StateStore(config.dataFile);
-  await store.load();
+  const store = options.store ?? (config.databaseUrl
+    ? new PostgresStateStore(config.databaseUrl)
+    : new StateStore(config.dataFile));
   const oauth = new RustudioOAuth({ config, store });
-  await oauth.load();
   const mcp = new RustudioMcpClient(config.mcpUrl, config.mcpToken);
   const syncMcpCredentials = async () => {
     const token = await oauth.accessToken();
@@ -103,7 +104,18 @@ export async function createOfficeServer(options = {}) {
       token ?? config.mcpToken,
     );
   };
-  await syncMcpCredentials();
+  try {
+    await store.load();
+    await oauth.load();
+    await syncMcpCredentials();
+  } catch (error) {
+    try {
+      await store.close?.();
+    } catch {
+      // Preserve the startup error.
+    }
+    throw error;
+  }
   const orchestrator = new AgentOrchestrator({
     store,
     config,
@@ -365,9 +377,30 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     console.error("LLM_API_KEY and LLM_MODEL are required when exposing the coordinator beyond localhost.");
     process.exitCode = 1;
   } else {
-    const { server } = await createOfficeServer({ config });
-    server.listen(config.port, config.host, () => {
-      console.log(`RusStudio AI Office listening on http://${config.host}:${config.port}`);
-    });
+    try {
+      const { server, store } = await createOfficeServer({ config });
+      server.listen(config.port, config.host, () => {
+        console.log(`RusStudio AI Office listening on http://${config.host}:${config.port}`);
+      });
+      const shutdown = () => {
+        server.close(async (error) => {
+          if (error) {
+            console.error("The coordinator could not shut down cleanly.");
+            process.exitCode = 1;
+          }
+          try {
+            await store.close?.();
+          } catch {
+            console.error("State storage could not close cleanly.");
+            process.exitCode = 1;
+          }
+        });
+      };
+      process.once("SIGINT", shutdown);
+      process.once("SIGTERM", shutdown);
+    } catch (error) {
+      console.error(error.message || "The coordinator could not start.");
+      process.exitCode = 1;
+    }
   }
 }

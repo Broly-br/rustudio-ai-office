@@ -6,7 +6,7 @@ Mobile-first companion dashboard and agent coordinator for RusStudio Roblox proj
 
 - Accepts a game objective and asks a configured OpenAI-compatible model for a task plan.
 - Runs role-focused agents (Luau, map building, UI, gameplay, testing, research) in a bounded queue.
-- Persists tasks, artifacts, approvals, and an activity log to a local JSON file.
+- Persists tasks, artifacts, approvals, and activity history to local JSON or, when configured, PostgreSQL.
 - Accepts up to five small text/code attachments as private project context for the agents.
 - Keeps reviewed agent outputs in a versioned project workspace, where later agents can read and revise existing files.
 - Serves a responsive office dashboard and a live event stream.
@@ -46,7 +46,33 @@ Copy `.env.example` to `.env`, replace every placeholder, and generate the two r
 docker compose up --build -d
 ```
 
-The app listens on `0.0.0.0` inside the container. Docker Compose publishes it only on `127.0.0.1:8787`; put it behind a TLS reverse proxy and set `PUBLIC_BASE_URL` to that HTTPS origin. On Render, the app uses the platform-provided `PORT`. Attach a persistent disk at `/app/data` on Render so the JSON state, attachments, and workspace survive instance replacement. The APK refuses non-HTTPS server addresses. No hosting provider or LLM subscription is bundled.
+The app listens on `0.0.0.0` inside the container. Docker Compose publishes it only on `127.0.0.1:8787`; put it behind a TLS reverse proxy and set `PUBLIC_BASE_URL` to that HTTPS origin. On Render, the app uses the platform-provided `PORT`. JSON is the local-development default; a persistent disk at `/app/data` is required if JSON is used in a hosted service. Set `DATABASE_URL` to use PostgreSQL instead, which keeps state outside the Render filesystem. The APK refuses non-HTTPS server addresses. No hosting provider or LLM subscription is bundled.
+
+### PostgreSQL persistence
+
+The coordinator selects PostgreSQL only when `DATABASE_URL` is set; otherwise it continues to use `DATA_FILE` (local JSON). A PostgreSQL connection failure is reported as an error and never triggers a fallback to JSON. The coordinator stores the compatible state in the explicitly qualified `public.office_state` table as one JSONB row; it does not use or modify `neon_auth`. It is intended for a single coordinator instance; multiple instances detect stale writes and reject them rather than overwrite newer state.
+
+For Neon, create a PostgreSQL project and copy its pooled connection URL from the dashboard. Add it as the secret `DATABASE_URL` in the hosting service and retain TLS parameters such as `sslmode=require` from the provider's URL. Never commit or share the connection URL. The existing `MCP_OAUTH_ENCRYPTION_KEY` must remain unchanged: OAuth tokens are still encrypted with AES-256-GCM in the saved state, and PostgreSQL does not store the encryption key.
+
+To migrate an available JSON state file, first stop project writes and make a protected backup. With `DATABASE_URL` set in the shell, run:
+
+```sh
+node scripts/migrate-json-to-postgres.mjs /path/to/state.json
+```
+
+The importer normalizes legacy workspace fields, imports into an empty `public.office_state` table or the untouched initial row, is safe to repeat for the same state, and refuses to replace different data. It does not print project contents or OAuth tokens. If the coordinator has already started against an empty database, stop writes, import, and restart it so its in-memory snapshot reloads. If the JSON file is already lost from an ephemeral host, this importer cannot recover it. In local development, leave `DATABASE_URL` unset to keep using JSON.
+
+PostgreSQL adapter integration tests are opt-in and require a disposable local PostgreSQL 18 database named `rustudio_test`; set `TEST_DATABASE_URL` to a loopback connection only. The test runner rejects non-loopback hosts and database names other than `rustudio_test`, and never uses `DATABASE_URL`. One local-only test creates `public.office_state` and removes its fixture row afterwards; it refuses to run against a Neon hostname.
+
+```sh
+docker run --rm -d --name rustudio-ai-office-pg18-test \
+  -e POSTGRES_HOST_AUTH_METHOD=trust \
+  -e POSTGRES_DB=rustudio_test \
+  -p 127.0.0.1:55432:5432 postgres:18-alpine
+# Wait until the local container reports ready, then:
+TEST_DATABASE_URL=postgresql://postgres@127.0.0.1:55432/rustudio_test npm test
+docker stop rustudio-ai-office-pg18-test
+```
 
 ### RusStudio MCP
 

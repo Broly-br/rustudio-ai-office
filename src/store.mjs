@@ -12,7 +12,7 @@ export const agentRoles = [
   { id: "researcher", name: "Pesquisador", specialty: "Referências e soluções" },
 ];
 
-function initialState() {
+export function createInitialState() {
   return {
     objective: null,
     status: "idle",
@@ -30,6 +30,16 @@ function initialState() {
   };
 }
 
+export function normalizeState(state) {
+  if (!state || typeof state !== "object" || Array.isArray(state)) {
+    throw new Error("Project state must be a JSON object.");
+  }
+  state.attachments ??= [];
+  state.workspaceFiles ??= [];
+  state.workspaceHistory ??= [];
+  return state;
+}
+
 export class StateStore {
   #file;
   #state;
@@ -37,18 +47,15 @@ export class StateStore {
 
   constructor(file) {
     this.#file = file;
-    this.#state = initialState();
+    this.#state = createInitialState();
   }
 
   async load() {
     try {
-      this.#state = JSON.parse(await readFile(this.#file, "utf8"));
-      this.#state.attachments ??= [];
-      this.#state.workspaceFiles ??= [];
-      this.#state.workspaceHistory ??= [];
+      this.#state = normalizeState(JSON.parse(await readFile(this.#file, "utf8")));
     } catch (error) {
       if (error.code !== "ENOENT") throw error;
-      await this.#persist();
+      await this.#persist(this.#state);
     }
     return this.snapshot();
   }
@@ -58,21 +65,25 @@ export class StateStore {
   }
 
   async update(mutator) {
-    const result = mutator(this.#state);
-    this.#state.updatedAt = new Date().toISOString();
-    await this.#persist();
-    return structuredClone(result);
+    return this.#enqueue(async () => {
+      const draft = structuredClone(this.#state);
+      const result = mutator(draft);
+      draft.updatedAt = new Date().toISOString();
+      await this.#persist(draft);
+      this.#state = draft;
+      return structuredClone(result);
+    });
   }
 
   async reset() {
-    const mcpOAuth = this.#state.mcpOAuth;
-    const mcpOAuthClientId = this.#state.mcpOAuthClientId;
-    const mcpOAuthRedirectUri = this.#state.mcpOAuthRedirectUri;
-    this.#state = initialState();
-    this.#state.mcpOAuth = mcpOAuth;
-    this.#state.mcpOAuthClientId = mcpOAuthClientId;
-    this.#state.mcpOAuthRedirectUri = mcpOAuthRedirectUri;
-    await this.#persist();
+    await this.update((state) => {
+      const reset = createInitialState();
+      reset.mcpOAuth = state.mcpOAuth;
+      reset.mcpOAuthClientId = state.mcpOAuthClientId;
+      reset.mcpOAuthRedirectUri = state.mcpOAuthRedirectUri;
+      for (const key of Object.keys(state)) delete state[key];
+      Object.assign(state, reset);
+    });
     return this.snapshot();
   }
 
@@ -86,14 +97,16 @@ export class StateStore {
     });
   }
 
-  async #persist() {
-    const write = this.#writeQueue.catch(() => {}).then(async () => {
-      await mkdir(dirname(this.#file), { recursive: true });
-      const temporary = `${this.#file}.tmp`;
-      await writeFile(temporary, JSON.stringify(this.#state, null, 2), { mode: 0o600 });
-      await rename(temporary, this.#file);
-    });
-    this.#writeQueue = write;
-    await write;
+  #enqueue(operation) {
+    const write = this.#writeQueue.then(operation);
+    this.#writeQueue = write.catch(() => {});
+    return write;
+  }
+
+  async #persist(state) {
+    await mkdir(dirname(this.#file), { recursive: true });
+    const temporary = `${this.#file}.${process.pid}.${randomUUID()}.tmp`;
+    await writeFile(temporary, JSON.stringify(state, null, 2), { mode: 0o600 });
+    await rename(temporary, this.#file);
   }
 }
