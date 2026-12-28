@@ -1,2 +1,53 @@
-# rustudio-ai-office
-Android companion app and autonomous agent orchestration for RusStudio Roblox projects
+# RusStudio AI Office
+
+Mobile-first companion dashboard and agent coordinator for RusStudio Roblox projects.
+
+## What this MVP does
+
+- Accepts a game objective and asks a configured OpenAI-compatible model for a task plan.
+- Runs role-focused agents (Luau, map building, UI, gameplay, testing, research) in a bounded queue.
+- Persists tasks, artifacts, approvals, and an activity log to a local JSON file.
+- Serves a responsive office dashboard and a live event stream.
+- Can inspect/call a configured RusStudio Streamable HTTP MCP endpoint. Agents receive the authorized tool list, and every proposed MCP action requires explicit approval before execution.
+
+Agents cannot publish, change live Team Create projects, or execute MCP writes without your approval. The RusStudio app must also have its own relevant MCP tool groups enabled. Research currently uses the configured model's knowledge; web search is not enabled.
+
+## Run the coordinator
+
+Requirements: Node.js 20+.
+
+```sh
+export APP_ACCESS_TOKEN="$(node -e 'console.log(require("node:crypto").randomBytes(32).toString("base64url"))')"
+export LLM_API_KEY="your-provider-key"
+export LLM_MODEL="your-model"
+export PUBLIC_BASE_URL="https://your-office.example"
+export MCP_OAUTH_ENCRYPTION_KEY="$(node -e 'console.log(require("node:crypto").randomBytes(32).toString("hex"))')"
+# Optional; default is https://api.openai.com/v1
+export LLM_BASE_URL="https://api.openai.com/v1"
+npm start
+```
+
+Open `http://localhost:8787`. The dashboard asks for `APP_ACCESS_TOKEN`; the LLM key stays on the server. To use from the phone, deploy the coordinator behind HTTPS and keep the access token private.
+
+### Deploy the coordinator
+
+Copy `.env.example` to `.env`, replace every placeholder, and generate the two random values with the commands above. Keep `.env` private and out of Git. Then run:
+
+```sh
+docker compose up --build -d
+```
+
+The container binds only to `127.0.0.1:8787`; put it behind a TLS reverse proxy and set `PUBLIC_BASE_URL` to that HTTPS origin. The APK refuses non-HTTPS server addresses. No hosting provider or LLM subscription is bundled.
+
+### RusStudio MCP
+
+In the dashboard, paste the URL copied from **RusStudio → MCP → General** and choose **Conectar por OAuth**. Approve the connection in RusStudio. The coordinator uses PKCE, validates the relay issuer, renews tokens, and encrypts the saved OAuth credentials with `MCP_OAUTH_ENCRYPTION_KEY`. `PUBLIC_BASE_URL` must be the coordinator's public HTTPS origin so the OAuth callback can reach it. A static bearer token can alternatively be configured with `RUSTUDIO_MCP_URL` and `RUSTUDIO_MCP_TOKEN`. Disconnecting clears the coordinator's saved token; revoke the app in RusStudio's MCP client list to revoke relay access too. Do not expose a local MCP endpoint to the public internet.
+
+## Development
+
+```sh
+npm test
+npm start
+```
+
+The Android wrapper source and Docker deployment skeleton are included. A debug APK can be built with the GitHub Actions workflow. See [docs/ROADMAP.md](docs/ROADMAP.md) for remaining production work and limitations.

@@ -1,0 +1,289 @@
+import { createServer } from "node:http";
+import { readFile } from "node:fs/promises";
+import { randomBytes, timingSafeEqual } from "node:crypto";
+import { resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { loadConfig } from "./config.mjs";
+import { StateStore, agentRoles } from "./store.mjs";
+import { AgentOrchestrator } from "./agent-orchestrator.mjs";
+import { RustudioMcpClient } from "./rustudio-mcp.mjs";
+import { RustudioOAuth } from "./rustudio-oauth.mjs";
+
+const publicFiles = new Map([
+  ["/", ["../public/index.html", "text/html; charset=utf-8"]],
+  ["/app.js", ["../public/app.js", "text/javascript; charset=utf-8"]],
+  ["/styles.css", ["../public/styles.css", "text/css; charset=utf-8"]],
+]);
+const tickets = new Map();
+const artifactTickets = new Map();
+const eventClients = new Set();
+const MAX_BODY_BYTES = 64 * 1024;
+
+function json(response, status, value) {
+  response.writeHead(status, {
+    "content-type": "application/json; charset=utf-8",
+    "cache-control": "no-store",
+    "x-content-type-options": "nosniff",
+  });
+  response.end(JSON.stringify(value));
+}
+
+async function readJson(request) {
+  const chunks = [];
+  let bytes = 0;
+  for await (const chunk of request) {
+    bytes += chunk.length;
+    if (bytes > MAX_BODY_BYTES) throw Object.assign(new Error("Request body is too large."), { status: 413 });
+    chunks.push(chunk);
+  }
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  } catch {
+    throw Object.assign(new Error("Request body must be valid JSON."), { status: 400 });
+  }
+}
+
+function tokenMatches(supplied, expected) {
+  if (!expected || typeof supplied !== "string") return false;
+  const a = Buffer.from(supplied);
+  const b = Buffer.from(expected);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+export async function createOfficeServer(options = {}) {
+  const config = options.config ?? loadConfig();
+  const store = options.store ?? new StateStore(config.dataFile);
+  await store.load();
+  const oauth = new RustudioOAuth({ config, store });
+  await oauth.load();
+  const mcp = new RustudioMcpClient(config.mcpUrl, config.mcpToken);
+  const syncMcpCredentials = async () => {
+    const token = await oauth.accessToken();
+    mcp.setCredentials(
+      oauth.endpoint ?? config.mcpUrl,
+      token ?? config.mcpToken,
+    );
+  };
+  await syncMcpCredentials();
+  const orchestrator = new AgentOrchestrator({
+    store,
+    config,
+    eventClients,
+    approvalHandler: async (name, args) => {
+      await syncMcpCredentials();
+      if (!mcp.configured) throw Object.assign(new Error("Conecte o RusStudio MCP antes de aprovar ações."), { status: 503 });
+      return mcp.callTool(name, args);
+    },
+    mcpTools: async () => {
+      await syncMcpCredentials();
+      return mcp.listTools();
+    },
+  });
+
+  const server = createServer(async (request, response) => {
+    const url = new URL(request.url, `http://${request.headers.host ?? "localhost"}`);
+    try {
+      if (request.method === "GET" && url.pathname === "/api/health") {
+        return json(response, 200, {
+          status: "ok",
+          llmConfigured: Boolean(config.llmApiKey && config.llmModel),
+          mcpConfigured: mcp.configured,
+        });
+      }
+
+      if (request.method === "GET" && url.pathname === "/oauth/callback") {
+        const result = await oauth.completeCallback({
+          state: url.searchParams.get("state"),
+          code: url.searchParams.get("code"),
+          error: url.searchParams.get("error"),
+          issuer: url.searchParams.get("iss"),
+        });
+        await syncMcpCredentials();
+        response.writeHead(200, {
+          "content-type": "text/html; charset=utf-8",
+          "cache-control": "no-store",
+          "referrer-policy": "no-referrer",
+          "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'",
+          "x-content-type-options": "nosniff",
+        });
+        return response.end(`<meta name="viewport" content="width=device-width,initial-scale=1"><title>RusStudio conectado</title><body style="font:16px system-ui;max-width:560px;margin:12vh auto;padding:24px;background:#0c111d;color:#f3f6fb"><h1>RusStudio conectado</h1><p>A autorização foi concluída. Volte ao RusStudio AI Office; o token foi guardado criptografado no servidor.</p><p>Sessão: ${result.sessionId.slice(0, 6)}…</p></body>`);
+      }
+
+      if (request.method === "GET" && url.pathname === "/api/artifacts/download") {
+        const ticket = url.searchParams.get("ticket");
+        const record = artifactTickets.get(ticket);
+        artifactTickets.delete(ticket);
+        if (!record || record.expiresAt < Date.now()) return json(response, 404, { error: "Download link expired." });
+        response.writeHead(200, {
+          "content-type": "text/plain; charset=utf-8",
+          "content-disposition": `attachment; filename="${record.filename}"`,
+          "content-length": Buffer.byteLength(record.content),
+          "cache-control": "no-store",
+          "x-content-type-options": "nosniff",
+          "content-security-policy": "default-src 'none'; frame-ancestors 'none'",
+        });
+        return response.end(record.content);
+      }
+
+      if (request.method === "POST" && url.pathname === "/api/event-ticket") {
+        if (!tokenMatches(request.headers.authorization?.replace(/^Bearer\s+/i, ""), config.accessToken)) {
+          return json(response, 401, { error: "Unauthorized" });
+        }
+        const ticket = randomBytes(24).toString("base64url");
+        const now = Date.now();
+        for (const [value, expires] of tickets) if (expires < now) tickets.delete(value);
+        if (tickets.size >= 1000) return json(response, 429, { error: "Too many open event tickets." });
+        tickets.set(ticket, now + 60_000);
+        return json(response, 201, { ticket });
+      }
+
+      if (request.method === "GET" && url.pathname === "/api/events") {
+        const ticket = url.searchParams.get("ticket");
+        const expires = tickets.get(ticket);
+        tickets.delete(ticket);
+        if (!ticket || !expires || expires < Date.now()) return json(response, 401, { error: "Invalid event ticket" });
+        if (eventClients.size >= 20) return json(response, 429, { error: "Too many dashboard event streams." });
+        response.writeHead(200, {
+          "content-type": "text/event-stream; charset=utf-8",
+          "cache-control": "no-cache, no-store",
+          connection: "keep-alive",
+          "x-accel-buffering": "no",
+        });
+        response.write(": connected\n\n");
+        eventClients.add(response);
+        const state = store.snapshot();
+        for (const event of state.events.slice(-20)) response.write(`data: ${JSON.stringify(event)}\n\n`);
+        const heartbeat = setInterval(() => response.write(": keepalive\n\n"), 25_000);
+        response.on("close", () => {
+          clearInterval(heartbeat);
+          eventClients.delete(response);
+        });
+        return;
+      }
+
+      if (url.pathname.startsWith("/api/")) {
+        if (!tokenMatches(request.headers.authorization?.replace(/^Bearer\s+/i, ""), config.accessToken)) {
+          return json(response, 401, { error: "Unauthorized" });
+        }
+
+        if (request.method === "GET" && url.pathname === "/api/state") {
+          return json(response, 200, store.snapshot());
+        }
+        const artifactTicketMatch = url.pathname.match(/^\/api\/artifacts\/([a-z0-9-]{1,48})\/([0-9]{1,2})\/download-ticket$/);
+        if (request.method === "POST" && artifactTicketMatch) {
+          const [, taskId, artifactIndex] = artifactTicketMatch;
+          const task = store.snapshot().tasks.find((candidate) => candidate.id === taskId);
+          const artifact = task?.result?.artifacts?.[Number(artifactIndex)];
+          if (!artifact || typeof artifact.content !== "string") {
+            return json(response, 404, { error: "Artifact not found." });
+          }
+          const now = Date.now();
+          for (const [value, record] of artifactTickets) if (record.expiresAt < now) artifactTickets.delete(value);
+          if (artifactTickets.size >= 1000) return json(response, 429, { error: "Too many open artifact downloads." });
+          const ticket = randomBytes(24).toString("base64url");
+          const filename = String(artifact.name ?? "artifact.txt").split(/[\\/]/).pop()
+            .replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 100) || "artifact.txt";
+          artifactTickets.set(ticket, { filename, content: artifact.content, expiresAt: now + 60_000 });
+          return json(response, 201, { ticket });
+        }
+        if (request.method === "GET" && url.pathname === "/api/agents") {
+          const state = store.snapshot();
+          return json(response, 200, agentRoles.map((agent) => ({
+            ...agent,
+            status: ["planning", "running", "reviewing"].includes(state.status) && state.currentAgent === agent.id
+              ? "working" : "idle",
+          })));
+        }
+        if (request.method === "GET" && url.pathname === "/api/mcp/tools") {
+          await syncMcpCredentials();
+          if (!mcp.configured) return json(response, 200, { configured: false, tools: [] });
+          return json(response, 200, { configured: true, tools: await mcp.listTools() });
+        }
+        if (request.method === "GET" && url.pathname === "/api/mcp/status") {
+          await syncMcpCredentials();
+          const oauthStatus = oauth.status();
+          return json(response, 200, {
+            connected: oauthStatus.connected || mcp.configured,
+            mode: oauthStatus.connected ? "oauth" : mcp.configured ? "bearer" : "disconnected",
+            endpoint: oauthStatus.endpoint ?? config.mcpUrl,
+            expiresAt: oauthStatus.expiresAt,
+          });
+        }
+        if (request.method === "POST" && url.pathname === "/api/mcp/oauth/start") {
+          const body = await readJson(request);
+          const result = await oauth.start(body.endpointUrl);
+          return json(response, 201, result);
+        }
+        if (request.method === "POST" && url.pathname === "/api/mcp/disconnect") {
+          await oauth.disconnect();
+          await syncMcpCredentials();
+          return json(response, 200, {
+            connected: mcp.configured,
+            mode: mcp.configured ? "bearer" : "disconnected",
+          });
+        }
+        if (request.method === "POST" && url.pathname === "/api/objectives") {
+          const body = await readJson(request);
+          if (typeof body.objective !== "string" || body.objective.trim().length < 8 || body.objective.length > 10_000) {
+            return json(response, 400, { error: "Informe um objetivo entre 8 e 10000 caracteres." });
+          }
+          const state = await orchestrator.createObjective(body.objective.trim());
+          return json(response, 202, state);
+        }
+        if (request.method === "POST" && url.pathname === "/api/reset") {
+          const state = store.snapshot();
+          if (["planning", "running", "reviewing", "awaiting_approval"].includes(state.status)
+              || state.approvals.some((approval) => approval.status === "pending")) {
+            return json(response, 409, { error: "Não é possível limpar enquanto o projeto está em execução." });
+          }
+          return json(response, 200, await store.reset());
+        }
+        const approvalMatch = url.pathname.match(/^\/api\/approvals\/([0-9a-f-]+)$/i);
+        if (request.method === "POST" && approvalMatch) {
+          const body = await readJson(request);
+          if (typeof body.approved !== "boolean") return json(response, 400, { error: "approved deve ser true ou false." });
+          await orchestrator.approveAction(approvalMatch[1], body.approved);
+          return json(response, 200, store.snapshot());
+        }
+        return json(response, 404, { error: "Not found" });
+      }
+
+      if (request.method === "GET" && publicFiles.has(url.pathname)) {
+        const [file, contentType] = publicFiles.get(url.pathname);
+        const content = await readFile(new URL(file, import.meta.url));
+        response.writeHead(200, {
+          "content-type": contentType,
+          "cache-control": "no-cache",
+          "x-content-type-options": "nosniff",
+          "referrer-policy": "no-referrer",
+          "content-security-policy": "default-src 'self'; connect-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+        });
+        return response.end(content);
+      }
+      return json(response, 404, { error: "Not found" });
+    } catch (error) {
+      return json(response, error.status ?? 500, { error: error.message ?? "Internal server error" });
+    }
+  });
+
+  return { server, store, orchestrator, oauth };
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  const config = loadConfig();
+  if (!config.accessToken) {
+    console.error("APP_ACCESS_TOKEN is required. Generate one with: node -e 'console.log(require(\"node:crypto\").randomBytes(32).toString(\"base64url\"))'");
+    process.exitCode = 1;
+  } else if (config.host !== "127.0.0.1" && config.accessToken.length < 32) {
+    console.error("APP_ACCESS_TOKEN must be at least 32 characters when exposing the coordinator beyond localhost.");
+    process.exitCode = 1;
+  } else if (config.host !== "127.0.0.1" && (!config.llmApiKey || !config.llmModel)) {
+    console.error("LLM_API_KEY and LLM_MODEL are required when exposing the coordinator beyond localhost.");
+    process.exitCode = 1;
+  } else {
+    const { server } = await createOfficeServer({ config });
+    server.listen(config.port, config.host, () => {
+      console.log(`RusStudio AI Office listening on http://${config.host}:${config.port}`);
+    });
+  }
+}

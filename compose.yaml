@@ -1,0 +1,16 @@
+services:
+  office:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      HOST: 0.0.0.0
+      PORT: 8787
+      DATA_FILE: /app/data/state.json
+    ports:
+      - "127.0.0.1:8787:8787"
+    volumes:
+      - office-data:/app/data
+
+volumes:
+  office-data:

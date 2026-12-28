@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#111827">
+  <title>RusStudio AI Office</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand-mark">R</div>
+    <div class="brand-copy"><strong>AI Office</strong><span>RusStudio project team</span></div>
+    <div id="connection" class="connection"><i></i><span>Conectando</span></div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div>
+        <p class="eyebrow">ESTÚDIO AUTÔNOMO · SUPERVISIONADO</p>
+        <h1>Seu próximo jogo começa aqui.</h1>
+        <p class="muted">Dê um objetivo. A equipe planeja, produz, revisa e mantém você no controle das ações no RusStudio.</p>
+      </div>
+      <div class="hero-orbit"><span>✦</span><b>AI</b><i></i></div>
+    </section>
+
+    <section class="objective-card panel">
+      <div class="section-heading">
+        <div><p class="eyebrow">NOVO PROJETO</p><h2>O que vamos criar?</h2></div>
+        <span id="project-status" class="status-pill">Aguardando objetivo</span>
+      </div>
+      <form id="objective-form">
+        <label class="sr-only" for="objective">Descreva seu objetivo de jogo</label>
+        <textarea id="objective" maxlength="10000" placeholder="Ex.: Criem um jogo de sobrevivência em mundo aberto com coleta, construção de bases e ciclos de clima." required></textarea>
+        <div class="form-footer"><span>O gerente vai dividir o objetivo em tarefas para cada especialidade.</span><button id="submit-objective" type="submit">Iniciar planejamento <b>↗</b></button></div>
+      </form>
+      <div id="notice" class="notice" role="status" hidden></div>
+    </section>
+
+    <section class="mcp-card panel">
+      <div class="section-heading">
+        <div><p class="eyebrow">INTEGRAÇÃO</p><h2>Conectar RusStudio</h2></div>
+        <span id="mcp-pill" class="status-pill">Desconectado</span>
+      </div>
+      <p class="muted">No RusStudio, abra MCP → General e copie o URL. A autorização OAuth será confirmada pelo próprio RusStudio; o token fica criptografado no servidor. Os artefatos gerados podem ser baixados; alterações no projeto só são aplicadas por ações MCP que você aprovar.</p>
+      <div class="mcp-connect-row">
+        <label class="sr-only" for="mcp-endpoint">URL MCP do RusStudio</label>
+        <input id="mcp-endpoint" type="url" autocomplete="url" placeholder="https://web.rustudio.org/__mcp/sessao">
+        <button id="connect-mcp" type="button">Conectar por OAuth</button>
+        <button id="disconnect-mcp" class="quiet-button" type="button" hidden>Desconectar</button>
+      </div>
+      <div id="mcp-notice" class="notice" role="status" hidden></div>
+    </section>
+
+    <section class="section">
+      <div class="section-heading"><div><p class="eyebrow">EQUIPE</p><h2>Escritório virtual</h2></div><span class="live-label"><i></i> AO VIVO</span></div>
+      <div id="agents" class="agents-grid"></div>
+    </section>
+
+    <section class="section">
+      <div class="section-heading"><div><p class="eyebrow">PRODUÇÃO</p><h2>Quadro de tarefas</h2></div><button id="clear-project" class="quiet-button" type="button">Limpar projeto</button></div>
+      <div id="tasks" class="task-list empty-state">Nenhum projeto iniciado ainda.</div>
+      <div id="final-review" class="final-review" hidden></div>
+    </section>
+
+    <section id="approvals-section" class="section" hidden>
+      <div class="section-heading"><div><p class="eyebrow">AÇÃO HUMANA NECESSÁRIA</p><h2>Aprovações do RusStudio</h2></div></div>
+      <div id="approvals" class="approval-list"></div>
+    </section>
+
+    <section class="section">
+      <div class="section-heading"><div><p class="eyebrow">COMUNICAÇÃO</p><h2>Atividade recente</h2></div></div>
+      <div id="activity" class="activity-list empty-state">A equipe ainda não começou.</div>
+    </section>
+  </main>
+
+  <footer><span>As alterações no jogo precisam da sua aprovação.</span><span id="mcp-status">RusStudio MCP: não conectado</span></footer>
+
+  <dialog id="access-dialog">
+    <form method="dialog" id="access-form">
+      <div class="dialog-icon">🔐</div>
+      <p class="eyebrow">ACESSO SEGURO</p>
+      <h2>Conectar ao seu escritório</h2>
+      <p class="muted">Cole o token de acesso configurado no servidor. Ele fica salvo somente neste navegador.</p>
+      <label for="access-token">Token do escritório</label>
+      <input id="access-token" type="password" autocomplete="current-password" required>
+      <button value="connect" class="primary-button">Conectar</button>
+    </form>
+  </dialog>
+</body>
+</html>
